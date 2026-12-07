@@ -1,16 +1,16 @@
 // ==UserScript==
 // @name         Spotifuck - Classic Login Button
-// @namespace    https://github.com/Myst1cX/spotifuck-userscript
+// @namespace    https://github.com/hiep-py/spotifuck-userscript
 // @version      1.0
 // @description  Adds an "Email + Password Classic Login" link to Spotify's login page, next to the "Continue with Google" button, restoring the old email/password login form Spotify normally hides behind a query param.
-// @author       Myst1cX (adapted from Spotifuck app)
+// @author       Myst1cX (adapted from Spotifuck app), fork by hiep-py
 // @match        *://accounts.spotify.com/*
 // @run-at       document-end
 // @grant        none
-// @homepageURL  https://github.com/Myst1cX/spotifuck-userscript
-// @supportURL   https://github.com/Myst1cX/spotifuck-userscript/issues
-// @updateURL    https://raw.githubusercontent.com/Myst1cX/spotifuck-userscript/main/spotifuck-classic-login.user.js
-// @downloadURL  https://raw.githubusercontent.com/Myst1cX/spotifuck-userscript/main/spotifuck-classic-login.user.js
+// @homepageURL  https://github.com/hiep-py/spotifuck-userscript
+// @supportURL   https://github.com/hiep-py/spotifuck-userscript/issues
+// @updateURL    https://raw.githubusercontent.com/hiep-py/spotifuck-userscript/main/classic%20login/spotifuck-classic-login.user.js
+// @downloadURL  https://raw.githubusercontent.com/hiep-py/spotifuck-userscript/main/classic%20login/spotifuck-classic-login.user.js
 // ==/UserScript==
 
 /*
