@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Spotifuck Mobile (Live Loader)
 // @namespace    https://github.com/hiep-py/spotifuck-userscript
-// @version      1.1.0
+// @version      1.1.1
 // @description  Auto-loads the latest spotifuck-mobile.user.js from hiep-py/spotifuck-userscript on every page reload (with CSP + offline cache fallback).
 // @author       hiep-py
 // @match        *://open.spotify.com/*
@@ -43,7 +43,7 @@
                 el.style.cssText =
                     'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
                     'padding:6px 12px;border-radius:999px;font:600 12px/1.35 system-ui,sans-serif;' +
-                    'color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.55);max-width:92vw;text-align:center;' +
+                    'color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.55);max-width:92%;text-align:center;' +
                     'border:1px solid rgba(255,255,255,.18);cursor:pointer;';
                 el.addEventListener('click', () => el.remove());
                 root.appendChild(el);
@@ -66,13 +66,20 @@
         const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
         if (isMobileUA && location.hostname === 'open.spotify.com') {
             showStatus(
-                '⚠️ Đang dùng Mobile UA — đổi User-Agent sang Chrome Windows (tắt Desktop Mode) để hiện UI mobile!',
+                '⚠️ Đang dùng Mobile UA — hãy bật "Trang web cho máy tính / Desktop site" (hoặc đổi UA sang Chrome Windows) rồi tải lại!',
                 '#b45309',
                 10000
             );
             return true;
         }
         return false;
+    }
+
+    function scaleSuffix() {
+        const uw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        const info = uw && uw.__spScaleInfo;
+        if (!info) return '';
+        return info.zoom > 1 ? ` • ${info.iw}→${info.vw}px (${info.zoom}x)` : ` • ${info.iw}px`;
     }
 
     function runCode(code, source) {
@@ -82,7 +89,7 @@
         console.log(`%c[SPF-Loader] Running v${ver} (${source})`, 'color:#1ed760;font-weight:bold;');
         try {
             eval(code);
-            if (!checkMobileUA()) showStatus(`SPF v${ver} (${source})`, '#15803d', 2500);
+            if (!checkMobileUA()) setTimeout(() => showStatus(`SPF v${ver} (${source})${scaleSuffix()}`, '#15803d', 3000), 120);
         } catch (err) {
             const msg = String(err && err.message ? err.message : err);
             const isCsp = /EvalError|Content Security Policy|unsafe-eval|Refused to evaluate/i.test(String(err));
@@ -91,7 +98,7 @@
                     const target = document.head || document.documentElement;
                     GM_addElement(target, 'script', { textContent: code });
                     console.warn('[SPF-Loader] eval blocked by CSP — ran via GM_addElement fallback.');
-                    if (!checkMobileUA()) showStatus(`SPF v${ver} (${source}/csp)`, '#0f766e', 3000);
+                    if (!checkMobileUA()) setTimeout(() => showStatus(`SPF v${ver} (${source}/csp)${scaleSuffix()}`, '#0f766e', 3000), 120);
                     return;
                 } catch (err2) {
                     console.error('[SPF-Loader] GM_addElement fallback failed:', err2);

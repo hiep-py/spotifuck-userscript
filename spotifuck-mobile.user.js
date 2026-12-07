@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Spotifuck Mobile
 // @namespace    https://github.com/hiep-py/spotifuck-userscript
-// @version      7.38.1
-// @description  Full Spotifuck 1.6.4 UI hack (with minor tweaks) + playback control + force English UI + visual premium spoof
+// @version      7.38.2
+// @description  Full Spotifuck 1.6.4 UI hack (with minor tweaks) + playback control + force English UI + visual premium spoof + Desktop site auto-scale
 // @author       Myst1cX (adapted from Spotifuck app), fork by hiep-py
 // @match        *://open.spotify.com/*
 // @match        *://www.spotify.com/*
 // @match        *://payments.spotify.com/*
+// @noframes
 // @grant        GM_registerMenuCommand
 // @grant        GM_setValue
 // @grant        GM_getValue
@@ -1669,6 +1670,179 @@
         );
     }
 
+    // --- Desktop site auto-viewport & CSS zoom scaling (v7.38.2) ---
+    // Allows using the phone browser's built-in "Desktop site / Trang web cho máy tính"
+    // toggle directly (so Spotify serves the full Desktop Web Player DOM without needing
+    // a separate User-Agent Switcher extension) while keeping crisp native mobile scale.
+    const UI_SCALE_KEY = 'spotifuck_uiScale';
+    const UI_SCALE_OPTIONS = ['auto', '1', '1.5', '1.8', '2', '2.25', '2.45', '2.75'];
+    let spCurrentZoom = 1;
+    let spRectScale = 1; // ratio of getBoundingClientRect() px to zoomed CSS offset px
+    let spLastIw = 0;
+    let spVpProbe = null;
+
+    function getUiScalePref() {
+        try {
+            const v = typeof GM_getValue === 'function' ? String(GM_getValue(UI_SCALE_KEY, 'auto')) : 'auto';
+            return UI_SCALE_OPTIONS.includes(v) ? v : 'auto';
+        } catch (e) { return 'auto'; }
+    }
+    function setUiScalePref(v) {
+        try { if (typeof GM_setValue === 'function') GM_setValue(UI_SCALE_KEY, v); } catch (e) {}
+    }
+    function computeAutoZoom(iw, ih) {
+        const isTouch = (navigator.maxTouchPoints || 0) > 0 ||
+            (typeof window.matchMedia === 'function' && window.matchMedia('(any-pointer: coarse)').matches);
+        const sw = Math.min(window.screen && window.screen.width || 0, window.screen && window.screen.height || 0);
+        let raw = 1;
+        if (isTouch && sw > 0 && sw <= 540 && iw > sw * 1.35) {
+            const targetW = Math.max(380, Math.min(sw, 430));
+            raw = iw / targetW;
+        } else if (isTouch && ih > iw && iw >= 720) {
+            raw = iw / 400;
+        }
+        if (raw < 1.15) return 1;
+        const minLogicalH = ih > iw ? 560 : 360;
+        const clamped = Math.min(raw, Math.max(1, ih / minLogicalH), 2.75);
+        return clamped < 1.15 ? 1 : Math.round(clamped * 100) / 100;
+    }
+    function ensureMobileViewport() {
+        if (!document.head) return;
+        const content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+        let meta = document.querySelector('meta[name="viewport"]');
+        if (!meta) {
+            meta = document.createElement('meta');
+            meta.name = 'viewport';
+            meta.content = content;
+            document.head.appendChild(meta);
+        } else if (meta.content !== content) {
+            meta.content = content;
+        }
+    }
+    function ensureVpProbe() {
+        if (spVpProbe && spVpProbe.isConnected) return spVpProbe;
+        if (!document.documentElement) return null;
+        const p = document.createElement('div');
+        p.id = 'spf-vp-probe';
+        p.setAttribute('aria-hidden', 'true');
+        p.style.cssText = 'display:block!important;position:fixed!important;inset:0!important;visibility:hidden!important;pointer-events:none!important;z-index:-1!important;margin:0!important;padding:0!important;border:0!important;';
+        document.documentElement.appendChild(p);
+        spVpProbe = p;
+        return p;
+    }
+    function syncDesktopSiteScale(forceRecompute) {
+        const docEl = document.documentElement;
+        if (!docEl) return;
+        if (HOST_IS_OPEN) docEl.classList.add('sp-open');
+        const iw = window.innerWidth || docEl.clientWidth || 0;
+        const ih = window.innerHeight || docEl.clientHeight || 0;
+        if (!iw || !ih) return;
+
+        const pref = getUiScalePref();
+        const activeTag = document.activeElement && document.activeElement.tagName;
+        const keyboardOpen = !forceRecompute && spLastIw > 0 && Math.abs(iw - spLastIw) < 2 &&
+            (activeTag === 'INPUT' || activeTag === 'TEXTAREA');
+
+        let z = spCurrentZoom;
+        if (!keyboardOpen) {
+            z = pref === 'auto' ? computeAutoZoom(iw, ih) : (parseFloat(pref) || 1);
+            spLastIw = iw;
+        }
+
+        const rootStyle = docEl.style;
+        if (z > 1.01) {
+            rootStyle.zoom = String(z);
+            const probe = ensureVpProbe();
+            const pw = probe ? probe.offsetWidth : 0;
+            const ph = probe ? probe.offsetHeight : 0;
+            if (pw > 0 && ph > 0) {
+                // If browser ignores CSS zoom entirely, probe width stays ~equal to iw
+                if (pw >= iw * 0.94 && z >= 1.15) {
+                    rootStyle.removeProperty('zoom');
+                    docEl.classList.remove('sp-ds-scaled');
+                    rootStyle.removeProperty('--sp-vw');
+                    rootStyle.removeProperty('--sp-vh');
+                    rootStyle.removeProperty('--sp-zoom');
+                    spCurrentZoom = 1;
+                    spRectScale = 1;
+                } else {
+                    const rectH = probe.getBoundingClientRect().height;
+                    spCurrentZoom = z;
+                    spRectScale = rectH > 0 ? rectH / ph : z;
+                    docEl.classList.add('sp-ds-scaled');
+                    rootStyle.setProperty('--sp-vw', pw + 'px');
+                    rootStyle.setProperty('--sp-vh', ph + 'px');
+                    rootStyle.setProperty('--sp-zoom', String(z));
+                }
+            } else {
+                spCurrentZoom = z;
+                spRectScale = z;
+                docEl.classList.add('sp-ds-scaled');
+                rootStyle.setProperty('--sp-vw', Math.round(iw / z) + 'px');
+                rootStyle.setProperty('--sp-vh', Math.round(ih / z) + 'px');
+                rootStyle.setProperty('--sp-zoom', String(z));
+            }
+        } else {
+            rootStyle.removeProperty('zoom');
+            docEl.classList.remove('sp-ds-scaled');
+            rootStyle.removeProperty('--sp-vw');
+            rootStyle.removeProperty('--sp-vh');
+            rootStyle.removeProperty('--sp-zoom');
+            spCurrentZoom = 1;
+            spRectScale = 1;
+        }
+
+        const shared = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        try {
+            shared.__spScaleInfo = {
+                mode: pref,
+                zoom: spCurrentZoom,
+                rectScale: Math.round(spRectScale * 100) / 100,
+                iw,
+                ih,
+                vw: spVpProbe && spVpProbe.offsetWidth ? spVpProbe.offsetWidth : Math.round(iw / spCurrentZoom),
+                vh: spVpProbe && spVpProbe.offsetHeight ? spVpProbe.offsetHeight : Math.round(ih / spCurrentZoom),
+            };
+        } catch (e) {}
+        dbg('desktopSiteScale: synced', 'html', shared.__spScaleInfo || { zoom: spCurrentZoom, iw, ih });
+        if (HOST_IS_OPEN && typeof updateNPBarHeightVar === 'function') {
+            try { updateNPBarHeightVar(); } catch (e) {}
+        }
+    }
+
+    whenHeadReady(() => {
+        ensureMobileViewport();
+        const scaleStyle = document.createElement('style');
+        scaleStyle.id = 'spf-desktop-scale-css';
+        scaleStyle.textContent =
+            'html.sp-ds-scaled,html.sp-ds-scaled body{max-width:var(--sp-vw,100%)!important;min-width:0!important;overflow-x:hidden!important}' +
+            'html.sp-ds-scaled.sp-open,html.sp-ds-scaled.sp-open body,html.sp-ds-scaled.sp-open #main,html.sp-ds-scaled.sp-open div[data-testid="root"]{' +
+                'width:var(--sp-vw,100%)!important;max-width:var(--sp-vw,100%)!important;' +
+                'height:var(--sp-vh,100%)!important;max-height:var(--sp-vh,100%)!important;' +
+                'min-height:0!important;overflow:hidden!important' +
+            '}';
+        document.head.appendChild(scaleStyle);
+        syncDesktopSiteScale(true);
+        requestAnimationFrame(() => syncDesktopSiteScale(true));
+    });
+    window.addEventListener('resize', () => syncDesktopSiteScale(false), { passive: true });
+    window.addEventListener('orientationchange', () => setTimeout(() => syncDesktopSiteScale(true), 120), { passive: true });
+    window.addEventListener('load', () => syncDesktopSiteScale(true), { once: true });
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', () => syncDesktopSiteScale(false), { passive: true });
+    }
+    if (typeof GM_registerMenuCommand === 'function') {
+        const curPref = getUiScalePref();
+        const estZoom = spCurrentZoom > 1 ? spCurrentZoom : computeAutoZoom(window.innerWidth || 0, window.innerHeight || 0);
+        const labelVal = curPref === 'auto' ? `Auto (${estZoom}x)` : `${curPref}x`;
+        GM_registerMenuCommand(`📐 Mobile UI Scale: ${labelVal} (cycle)`, () => {
+            const idx = UI_SCALE_OPTIONS.indexOf(getUiScalePref());
+            const next = UI_SCALE_OPTIONS[(idx + 1) % UI_SCALE_OPTIONS.length];
+            setUiScalePref(next);
+            location.reload();
+        });
+    }
+
     // Shared between forceEnglish()'s redirect decision and
     // getCurrentRegionPrefix()'s button-URL decision, so both use the same
     // facts rather than duplicating/drifting apart.
@@ -2865,7 +3039,7 @@
             gNavResizeObserver.observe(nav);
             gNavObserved = nav;
         }
-        const h = nav ? Math.round(nav.getBoundingClientRect().height) : 0;
+        const h = nav ? (nav.offsetHeight || Math.round(nav.getBoundingClientRect().height / spRectScale)) : 0;
         const root = document.documentElement.style;
         const next = h + 'px';
         const prevG = root.getPropertyValue('--sp-gnav-height');
@@ -3051,9 +3225,9 @@
             el.addEventListener('touchmove', e => {
                 if (!sx) return;
                 const t = e.touches[0];
-                dx = t.clientX - sx;
+                dx = (t.clientX - sx) / spRectScale;
                 if (!drag) {
-                    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(t.clientY - sy)) {
+                    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(t.clientY - sy) / spRectScale) {
                         drag = true;
                         cancelEnter(el);
                         op0 = el.style.opacity;
@@ -3159,7 +3333,7 @@
         badge.style.transform = '';
         const badgeRect = badge.getBoundingClientRect();
         const refRect = ref.getBoundingClientRect();
-        const delta = (badgeRect.top + badgeRect.height / 2) - (refRect.top + refRect.height / 2);
+        const delta = ((badgeRect.top + badgeRect.height / 2) - (refRect.top + refRect.height / 2)) / spRectScale;
         if (Math.abs(delta) < 0.5) return; // already aligned within half a px
         badge.style.transform = `translateY(${-delta}px)`;
         dbg('alignEnhanceBadge: badge nudged to match the artist block center', 'svg[data-testid="enhance-badge"]', {
@@ -3784,8 +3958,8 @@
                 if (addToBtn) {
                     const removeRecRect = realBtn.getBoundingClientRect();
                     const addToRect = addToBtn.getBoundingClientRect();
-                    const gap = addToRect.left - removeRecRect.right;
-                    const addToWidth = addToRect.width;
+                    const gap = (addToRect.left - removeRecRect.right) / spRectScale;
+                    const addToWidth = addToRect.width / spRectScale;
                     // Sanity check - a collapsed/hidden ancestor at measurement time (or a
                     // layout Spotify hasn't finished yet) yields zero-size rects, which would
                     // produce a garbage (likely negative or ~0) offset. Only trust the
@@ -4019,7 +4193,7 @@ body{min-width:100%!important;min-height:100%!important}
    here they stay on permanently, so nothing needs to toggle them. */
 div[data-testid=root]{--panel-gap:0!important}
 #main-view+div,#main-view+div>div{overflow:hidden!important;width:auto!important}
-#main-view+div>div>div>div:nth-child(2)>div{width:100vw!important}
+#main-view+div>div>div>div:nth-child(2)>div{width:var(--sp-vw,100vw)!important}
 /* npBtn's "active" look (Seventeenth/Eighteenth SpotiwebJS changes, ported here):
    position:relative anchors the ::after dot, since a plain <button> is position:static by
    default and the cloned lyBtn classes don't supply that. The :not(.active) rules pin the
@@ -4038,7 +4212,7 @@ div[data-testid=root]{--panel-gap:0!important}
 .npbtn.active:hover,.npbtn.active:focus{color:#1db954!important}
 .npbtn.active::after{content:"";background-color:#1db954;border-radius:50%;width:4px;height:4px;display:block;position:absolute;bottom:0;left:50%;transform:translate(-50%)}
 div[data-encore-id=banner],#global-nav-bar>div:first-of-type,#global-nav-bar a[href="/download"],button[data-testid=fullscreen-mode-button],button[data-testid=pip-toggle-button],div.main-view-container__mh-footer-container{display:none!important}
-section[data-testid=artist-page]>div>div:first-child:not([data-encore-id]){height:25vh}
+section[data-testid=artist-page]>div>div:first-child:not([data-encore-id]){height:calc(var(--sp-vh,100vh) * 0.25)}
 div[data-testid=tracklist-row]{padding:0 10px 0 0;grid-gap:0}
 div[data-testid=tracklist-row] button:not([data-testid=add-to-playlist-button]){transform:scale(1.3)!important;opacity:0.6!important}
 div[data-testid=tracklist-row] button:hover{color:#2d6!important}
@@ -4143,8 +4317,8 @@ div[data-testid=main-view],
 div[data-testid=main-view],
 #main-view,
 .Root__main-view{
-  height:calc(100dvh - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
-  max-height:calc(100dvh - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
+  height:calc(var(--sp-vh, 100dvh) - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
+  max-height:calc(var(--sp-vh, 100dvh) - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
   overflow-y:auto!important;
   overflow-x:hidden!important;
   padding-bottom:0!important;
@@ -4153,8 +4327,8 @@ div[data-testid=main-view],
   div[data-testid=main-view],
   #main-view,
   .Root__main-view{
-    height:calc(100vh - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
-    max-height:calc(100vh - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
+    height:calc(var(--sp-vh, 100vh) - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
+    max-height:calc(var(--sp-vh, 100vh) - var(--sp-np-bar-height, 0px) - var(--sp-gnav-height, 0px) - 56px)!important;
   }
 }
 
@@ -4163,13 +4337,13 @@ div[data-testid=main-view],
    !important beats the inline height. v7.30 k): no --sp-gnav-height here. The overlay is position:fixed;top:0, so it
    is NOT pushed down by the /search nav row (only #main-view is); subtracting it left a gap above the player. */
 #Desktop_LeftSidebar_Id[data-fuck-expanded="true"]{
-  height:calc(100dvh - var(--sp-np-bar-height, 0px) - 56px)!important;
-  max-height:calc(100dvh - var(--sp-np-bar-height, 0px) - 56px)!important;
+  height:calc(var(--sp-vh, 100dvh) - var(--sp-np-bar-height, 0px) - 56px)!important;
+  max-height:calc(var(--sp-vh, 100dvh) - var(--sp-np-bar-height, 0px) - 56px)!important;
 }
 @supports not (height: 100dvh) {
   #Desktop_LeftSidebar_Id[data-fuck-expanded="true"]{
-    height:calc(100vh - var(--sp-np-bar-height, 0px) - 56px)!important;
-    max-height:calc(100vh - var(--sp-np-bar-height, 0px) - 56px)!important;
+    height:calc(var(--sp-vh, 100vh) - var(--sp-np-bar-height, 0px) - 56px)!important;
+    max-height:calc(var(--sp-vh, 100vh) - var(--sp-np-bar-height, 0px) - 56px)!important;
   }
 }
 
@@ -4195,7 +4369,7 @@ div[data-testid=main-view],
   top:auto!important;
   bottom:0!important;
   width:auto!important;
-  max-width:100vw!important;
+  max-width:var(--sp-vw, 100vw)!important;
   transform:none!important;
   pointer-events:none!important;
 }
@@ -4211,7 +4385,7 @@ div[role="alert"][aria-live]{
   bottom:calc(var(--sp-np-bar-height, 0px) + 56px + 10px + var(--sp-toast-idx, 0) * 56px)!important;
   transform:translateX(-50%)!important;
   width:max-content!important;
-  max-width:calc(100vw - 24px)!important;
+  max-width:calc(var(--sp-vw, 100vw) - 24px)!important;
   margin:0!important;
   pointer-events:auto!important;
   touch-action:none!important;
@@ -4247,7 +4421,7 @@ div[role="alert"][aria-live] [data-encore-id="text"]{
   font-size:13px!important;
   letter-spacing:.2px!important;
   white-space:nowrap!important;
-  max-width:56vw!important;
+  max-width:calc(var(--sp-vw, 100vw) * 0.56)!important;
   overflow:hidden!important;
   text-overflow:ellipsis!important;
 }
@@ -4308,6 +4482,7 @@ html.sp-toast-pill div[role="alert"][aria-live] button:hover{background:rgba(29,
   align-items:center;
   justify-content:space-around;
   padding:0 8px;
+  box-sizing:border-box!important;
   z-index:9999!important;
   contain:layout style paint
 }
@@ -4340,7 +4515,7 @@ aside[data-testid=now-playing-bar]{
   right:0!important;
   bottom:56px!important;
   z-index:9998!important;
-  max-height:40vh!important;
+  max-height:calc(var(--sp-vh, 100vh) * 0.4)!important;
   overflow-y:auto!important;
   contain:layout style paint
 }
@@ -4353,7 +4528,7 @@ aside[data-testid=now-playing-bar]>.encore-bright-accent-set{
   flex-shrink:0!important
 }
 aside[data-testid=now-playing-bar]:has(>.encore-bright-accent-set){
-  max-height:calc(40vh + 24px)!important
+  max-height:calc(var(--sp-vh, 100vh) * 0.4 + 24px)!important
 }
 
 /* Home/Search now live in the bottom nav - top header (home icon, bell,
@@ -4787,7 +4962,7 @@ aside[data-testid=now-playing-bar]{background:#000!important;box-shadow:none;bor
             const m = d.firstElementChild;
             return d.childElementCount === 1 && m && m.tagName === 'SPAN' && m.childElementCount === 1 && m.firstElementChild.tagName === 'SPAN' && clipped(d);
         };
-        const distOf = (d, inner) => Math.max(inner.getBoundingClientRect().width - d.getBoundingClientRect().width, 0);
+        const distOf = (d, inner) => Math.max((inner.getBoundingClientRect().width - d.getBoundingClientRect().width) / spRectScale, 0);
         const stop = (st) => { st.token++; if (st.anim) { try { st.anim.cancel(); } catch (e) {} st.anim = null; } };
         async function run(d, inner, st, direction, autoPlay, token) {
             if (st.token !== token || !d.isConnected) return;
@@ -5245,7 +5420,7 @@ aside[data-testid=now-playing-bar]{background:#000!important;box-shadow:none;bor
     function coverCss(headline, headlineSize, subline) {
         return 'html{background:#121212!important}' +
             'body{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;' +
-                'min-height:100vh!important;margin:0!important;padding:40px!important;box-sizing:border-box!important;' +
+                'min-height:var(--sp-vh,100vh)!important;margin:0!important;padding:40px!important;box-sizing:border-box!important;' +
                 'background:#121212!important;color:#fff!important;text-align:center!important}' +
             'body>*:not(.' + COVER_BACK_CLASS + '){display:none!important}' +
             'body::before{content:"' + headline + '";order:-3;display:block;font-size:' + headlineSize + 'px;font-weight:700;margin-bottom:16px;color:#fff}' +
