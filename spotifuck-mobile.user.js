@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Spotifuck Mobile
 // @namespace    https://github.com/hiep-py/spotifuck-userscript
-// @version      7.38
+// @version      7.38.1
 // @description  Full Spotifuck 1.6.4 UI hack (with minor tweaks) + playback control + force English UI + visual premium spoof
 // @author       Myst1cX (adapted from Spotifuck app), fork by hiep-py
 // @match        *://open.spotify.com/*
@@ -2595,7 +2595,7 @@
                 'aria-label at click time': libBtn.getAttribute('aria-label'),
                 note: 'native Spotify click handler also runs on this same event; our switchLs() runs after via setTimeout 0'
             });
-            setTimeout(() => switchLs('libBtn-click'), 0);
+            setTimeout(() => window.switchLs('libBtn-click'), 0);
         });
     }
 
@@ -3242,7 +3242,7 @@
                     dbg('firstFuck: first pBtn found - running one-time init', 'aside button[data-testid=control-button-playpause]', {
                         action: 'calling addCSSJSHack()'
                     });
-                    addCSSJSHack();
+                    window.addCSSJSHack();
                 }
             }
         };
@@ -3390,7 +3390,7 @@
                             // above), so it needs its own persistence-clear + active-tab sync too.
                             sessionStorage.removeItem(LIB_OPEN_KEY);
                             if (typeof updateActiveTab === 'function') updateActiveTab();
-                            closeNowPlay('grid-autoclose');
+                            window.closeNowPlay('grid-autoclose');
                         }, 150);  // 150ms allows playlist navigation to initiate
                     }
                 });
@@ -3404,7 +3404,7 @@
                 homeBtn.classList.add('fuckd');
                 homeBtn.addEventListener('click', () => {
                     dbg('homeBtn: clicked', '#global-nav-bar button[data-testid=home-button]', { action: 'calling closeNowPlay()' });
-                    closeNowPlay('homeBtn-click');
+                    window.closeNowPlay('homeBtn-click');
                 });
             }
         };
@@ -3421,7 +3421,7 @@
                         'npBar found': !!npBar
                     });
                     if (npBar) npBar.style.display = 'none';
-                    closeNowPlay('searchInput-focus');
+                    window.closeNowPlay('searchInput-focus');
                 });
                 searchInput.addEventListener('blur', () => {
                     const npBar = document.querySelector('aside[data-testid=now-playing-bar]');
@@ -3441,7 +3441,7 @@
                 userBtn.classList.add('fuckd');
                 userBtn.addEventListener('click', () => {
                     dbg('userBtn: clicked', 'button[data-testid=user-widget-link]', { action: 'calling closeNowPlay()' });
-                    closeNowPlay('userBtn-click');
+                    window.closeNowPlay('userBtn-click');
                 });
             }
         };
@@ -4725,7 +4725,7 @@ aside[data-testid=now-playing-bar].spf-compact div[data-testid=now-playing-widge
     if (HOST_IS_OPEN) {
         whenHeadReady(() => {
         injectCSS();
-        firstFuck();
+        window.firstFuck();
 
         // v6.7: bottom nav init - independent of firstFuck's playBtn-gated pass,
         // so Home/Search/Library are available as soon as the body exists.

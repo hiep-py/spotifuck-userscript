@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Spotifuck Mobile (Live Loader)
 // @namespace    https://github.com/hiep-py/spotifuck-userscript
-// @version      1.0.0
-// @description  Auto-loads the latest spotifuck-mobile.user.js from hiep-py/spotifuck-userscript on every page reload (with offline cache fallback).
+// @version      1.1.0
+// @description  Auto-loads the latest spotifuck-mobile.user.js from hiep-py/spotifuck-userscript on every page reload (with CSP + offline cache fallback).
 // @author       hiep-py
 // @match        *://open.spotify.com/*
 // @match        *://www.spotify.com/*
@@ -10,9 +10,11 @@
 // @noframes
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_addElement
 // @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/hiep-py/spotifuck-userscript
@@ -30,9 +32,47 @@
 
     let executed = false;
 
+    function showStatus(msg, bg, ms) {
+        const mount = () => {
+            const root = document.body || document.documentElement;
+            if (!root) return;
+            let el = document.getElementById('spf-loader-pill');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'spf-loader-pill';
+                el.style.cssText =
+                    'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
+                    'padding:6px 12px;border-radius:999px;font:600 12px/1.35 system-ui,sans-serif;' +
+                    'color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.55);max-width:92vw;text-align:center;' +
+                    'border:1px solid rgba(255,255,255,.18);cursor:pointer;';
+                el.addEventListener('click', () => el.remove());
+                root.appendChild(el);
+            }
+            el.style.background = bg;
+            el.textContent = msg;
+            clearTimeout(el._t);
+            if (ms > 0) el._t = setTimeout(() => el.remove(), ms);
+        };
+        if (document.body) mount();
+        else document.addEventListener('DOMContentLoaded', mount, { once: true });
+    }
+
     function getVersion(code) {
         const m = code.match(/\/\/\s*@version\s+([^\s]+)/);
         return m ? m[1] : 'unknown';
+    }
+
+    function checkMobileUA() {
+        const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        if (isMobileUA && location.hostname === 'open.spotify.com') {
+            showStatus(
+                '⚠️ Đang dùng Mobile UA — đổi User-Agent sang Chrome Windows (tắt Desktop Mode) để hiện UI mobile!',
+                '#b45309',
+                10000
+            );
+            return true;
+        }
+        return false;
     }
 
     function runCode(code, source) {
@@ -41,21 +81,37 @@
         const ver = getVersion(code);
         console.log(`%c[SPF-Loader] Running v${ver} (${source})`, 'color:#1ed760;font-weight:bold;');
         try {
-            // Direct eval inherits Tampermonkey/Violentmonkey sandbox scope
-            // so window.* globals and bare calls (e.g. firstFuck, addCSSJSHack) resolve properly.
             eval(code);
+            if (!checkMobileUA()) showStatus(`SPF v${ver} (${source})`, '#15803d', 2500);
         } catch (err) {
+            const msg = String(err && err.message ? err.message : err);
+            const isCsp = /EvalError|Content Security Policy|unsafe-eval|Refused to evaluate/i.test(String(err));
+            if (isCsp && typeof GM_addElement === 'function') {
+                try {
+                    const target = document.head || document.documentElement;
+                    GM_addElement(target, 'script', { textContent: code });
+                    console.warn('[SPF-Loader] eval blocked by CSP — ran via GM_addElement fallback.');
+                    if (!checkMobileUA()) showStatus(`SPF v${ver} (${source}/csp)`, '#0f766e', 3000);
+                    return;
+                } catch (err2) {
+                    console.error('[SPF-Loader] GM_addElement fallback failed:', err2);
+                    showStatus(`❌ SPF lỗi CSP: ${err2.message || err2}`, '#b91c1c', 12000);
+                    return;
+                }
+            }
             console.error('[SPF-Loader] Failed to execute remote script:', err);
+            showStatus(`❌ SPF lỗi: ${msg}`, '#b91c1c', 12000);
         }
     }
 
     function runFallback(reason) {
-        const cached = GM_getValue(CACHE_KEY, '');
+        const cached = typeof GM_getValue === 'function' ? GM_getValue(CACHE_KEY, '') : '';
         if (cached) {
             console.warn(`[SPF-Loader] Remote fetch failed (${reason}), using cached script.`);
-            runCode(cached, 'cache-fallback');
+            runCode(cached, 'cache');
         } else {
             console.error(`[SPF-Loader] Remote fetch failed (${reason}) and no cache available.`);
+            showStatus(`❌ SPF tải thất bại (${reason})`, '#b91c1c', 12000);
         }
     }
 
@@ -67,11 +123,23 @@
         });
     }
 
-    GM_xmlhttpRequest({
+    const request =
+        typeof GM_xmlhttpRequest === 'function'
+            ? GM_xmlhttpRequest
+            : (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
+                ? GM.xmlHttpRequest.bind(GM)
+                : null);
+
+    if (!request) {
+        showStatus('❌ Thiếu quyền GM_xmlhttpRequest', '#b91c1c', 12000);
+        return;
+    }
+
+    request({
         method: 'GET',
         url: `${RAW_URL}?t=${Date.now()}`,
         nocache: true,
-        timeout: 8000,
+        timeout: 10000,
         headers: {
             'Cache-Control': 'no-cache, no-store, must-revalidate',
             'Pragma': 'no-cache',
@@ -79,15 +147,17 @@
         onload(res) {
             const code = res.responseText || '';
             if (res.status === 200 && code.includes('==UserScript==') && code.length > 5000) {
-                GM_setValue(CACHE_KEY, code);
-                GM_setValue(META_KEY, getVersion(code));
+                if (typeof GM_setValue === 'function') {
+                    GM_setValue(CACHE_KEY, code);
+                    GM_setValue(META_KEY, getVersion(code));
+                }
                 runCode(code, 'live');
             } else {
                 runFallback(`HTTP ${res.status}`);
             }
         },
         onerror() {
-            runFallback('network error');
+            runFallback('network/blocked');
         },
         ontimeout() {
             runFallback('timeout');
